@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GANESVARA — Kamera QR</title>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<style>body{margin:0;padding:24px;background:#174f68;color:#174f68;font:16px Arial}main{max-width:540px;margin:20px auto;padding:24px;background:#fff;border-radius:16px}h1{font:28px Georgia;margin:0 0 8px}button{padding:14px 20px;border:0;border-radius:8px;background:#174f68;color:white;font-size:16px;cursor:pointer;margin:12px 0}button:disabled{opacity:.5}#message{white-space:pre-wrap;line-height:1.5;padding:12px;background:#f7ead2;border-radius:8px}#reader{margin:16px 0}</style>
+</head>
+<body><main><h1>GANESVARA</h1><p>Kamera & validasi tiket</p><div id="reader"></div><button id="start" disabled>Mulai scan</button><div id="message">Menghubungkan ke halaman Apps Script…</div></main>
+<script>
+'use strict';
+const params=new URLSearchParams(location.hash.slice(1));
+const parentOrigin=params.get('origin');
+const session=params.get('session');
+const openerWindow=window.opener;
+const start=document.getElementById('start');
+const message=document.getElementById('message');
+let qr, running=false, busy=false, connected=false, pending=null, timer;
+const say=t=>message.textContent=t;
+let validOrigin=false;
+try{const u=new URL(parentOrigin);validOrigin=u.origin===parentOrigin && u.protocol==='https:' && (u.hostname==='script.google.com'||u.hostname.endsWith('.googleusercontent.com'));}catch(e){}
+function send(type,extra={}){openerWindow.postMessage({type,session,...extra},parentOrigin);}
+function stop(){if(!running)return Promise.resolve();return qr.stop().then(()=>{running=false;});}
+window.addEventListener('message',event=>{
+ if(event.source!==openerWindow||event.origin!==parentOrigin)return;
+ const data=event.data;
+ if(!data||data.session!==session)return;
+ if(data.type==='GANESVARA_READY_ACK'){
+  connected=true;clearInterval(timer);start.disabled=false;say('Terhubung. Klik Mulai scan dan izinkan kamera.');
+ }
+ if(data.type==='GANESVARA_RESULT'&&data.requestId===pending){
+  pending=null;busy=false;start.disabled=false;start.textContent='Scan tiket berikutnya';
+  say(data.message||'Tidak ada respons. Periksa halaman Apps Script.');
+ }
+});
+async function scanned(text){
+ if(busy)return;busy=true;start.disabled=true;
+ try{await stop();}catch(e){say('Kamera gagal dihentikan. Muat ulang halaman sebelum melanjutkan.');return;}
+ if(!openerWindow||openerWindow.closed){say('Halaman Apps Script sudah ditutup. Buka scanner lagi dari halaman tersebut.');return;}
+ pending=crypto.randomUUID();say('Memvalidasi tiket di Google Sheet…');
+ send('GANESVARA_SCAN',{requestId:pending,text});
+ const request=pending;
+ setTimeout(()=>{if(pending===request)say('Validasi masih menunggu. Periksa halaman Apps Script sebelum mencoba ulang.');},30000);
+}
+start.addEventListener('click',async()=>{
+ if(!connected||busy||running)return;
+ start.disabled=true;
+ try{
+  if(typeof Html5Qrcode==='undefined')throw new Error('Library scanner gagal dimuat. Periksa koneksi lalu reload.');
+  qr=qr||new Html5Qrcode('reader');
+  await qr.start({facingMode:'environment'},{fps:10,qrbox:(w,h)=>{const side=Math.floor(Math.min(w,h)*.7);return {width:side,height:side};}},scanned,()=>{});
+  running=true;say('Arahkan kamera ke QR tiket.');
+ }catch(e){start.disabled=false;say('Kamera gagal dibuka: '+(e.message||e));}
+});
+if(!validOrigin||!session||!openerWindow){
+ say('Buka halaman ini melalui tombol Buka Kamera pada web app Apps Script, bukan langsung dari URL GitHub.');
+}else{
+ send('GANESVARA_READY');timer=setInterval(()=>send('GANESVARA_READY'),1000);
+ setTimeout(()=>{if(!connected){clearInterval(timer);say('Koneksi ke Apps Script belum berhasil. Tutup tab ini dan buka lagi melalui tombol Buka Kamera.');}},15000);
+}
+</script></body></html>
