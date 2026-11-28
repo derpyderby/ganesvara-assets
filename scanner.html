@@ -4,7 +4,9 @@
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>GANESVARA — Kamera QR</title>
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
-<style>body{margin:0;padding:24px;background:#174f68;color:#174f68;font:16px Arial}main{max-width:540px;margin:20px auto;padding:24px;background:#fff;border-radius:16px}h1{font:28px Georgia;margin:0 0 8px}button{padding:14px 20px;border:0;border-radius:8px;background:#174f68;color:white;font-size:16px;cursor:pointer;margin:12px 0}button:disabled{opacity:.5}#message{white-space:pre-wrap;line-height:1.5;padding:12px;background:#f7ead2;border-radius:8px}#reader{margin:16px 0}</style>
+<style>body{margin:0;padding:24px;background:#174f68;color:#174f68;font:16px Arial}main{max-width:540px;margin:20px auto;padding:24px;background:#fff;border-radius:16px}h1{font:28px Georgia;margin:0 0 8px}button{padding:14px 20px;border:0;border-radius:8px;background:#174f68;color:white;font-size:16px;cursor:pointer;margin:12px 0}button:disabled{opacity:.5}#message{white-space:pre-wrap;line-height:1.5;padding:12px;background:#f7ead2;border-radius:8px}#reader{margin:16px 0}
+*{box-sizing:border-box}body{padding:12px}main{padding:16px;margin:8px auto}button{width:100%;font-size:21px;font-weight:bold;min-height:56px}#message{font-size:20px;overflow-wrap:anywhere;text-align:center}#message.result{padding:0;overflow:hidden;background:#f4f6f7}#message .status{padding:16px 8px;color:white;font-size:clamp(24px,6vw,34px);font-weight:900;background:#a32128}#message.valid .status{background:#167443}#message .details{padding:12px}#message .category{font-size:clamp(38px,10vw,60px);font-weight:900;line-height:1.15;padding:12px 4px;border-radius:10px;background:#e5e9ed;color:#174f68}#message .gold{background:#fff0b7;color:#765000}#message .silver{background:#e0e5eb;color:#364657}#message .bronze{background:#f2d6be;color:#85471f}#message .quantity{font-size:clamp(32px,8vw,48px);font-weight:900;margin:10px 0}#message .name{font-size:28px;font-weight:800;line-height:1.25}#message .show{font-size:22px;margin:8px 0}#message .note{font-size:17px;margin-top:12px;border-top:1px solid #ccd5da;padding-top:12px}#message.invalid .details{opacity:.85}
+</style>
 </head>
 <body><main><h1>GANESVARA</h1><p>Kamera & validasi tiket</p><div id="reader"></div><button id="start" disabled>Mulai scan</button><div id="message">Menghubungkan ke halaman Apps Script…</div></main>
 <script>
@@ -16,7 +18,35 @@ const openerWindow=window.opener;
 const start=document.getElementById('start');
 const message=document.getElementById('message');
 let qr, running=false, busy=false, connected=false, pending=null, timer;
-const say=t=>message.textContent=t;
+let lastQr='';
+function say(t){message.className='';message.textContent=t;}
+function parseQr(raw){
+ const fields={};
+ const re=/(?:^|, )(Nama|Email|Show|Jenis Kursi|Jumlah Tiket|Total):\s*/g;
+ const matches=Array.from(raw.matchAll(re));
+ matches.forEach((m,i)=>{fields[m[1]]=raw.slice(m.index+m[0].length,i+1<matches.length?matches[i+1].index:raw.length).trim();});
+ return fields;
+}
+function renderResult(data,raw){
+ const response=String(data.message||'Tidak ada respons. Periksa halaman Apps Script.');
+ const used=/sudah divalidasi sebelumnya|sudah digunakan|sudah ditukarkan/i.test(response)||data.status==='already_used';
+ const valid=!used && /berhasil divalidasi!/i.test(response) && (!data.status||data.status==='success');
+ const fields=parseQr(raw);
+ message.className='result '+(valid?'valid':used?'used':'invalid');
+ message.replaceChildren();
+ function add(parent,cls,value){const el=document.createElement('div');el.className=cls;el.textContent=value;parent.appendChild(el);return el;}
+ add(message,'status',valid?'✓ TIKET VALID':used?'⚠ SUDAH DIGUNAKAN':'✕ TIKET TIDAK TERVALIDASI');
+ const details=add(message,'details','');
+ if(valid||used){
+  const category=String(fields['Jenis Kursi']||'Jenis kursi tidak terbaca');
+  const color=/\bgold\b/i.test(category)?'gold':/\bsilver\b/i.test(category)?'silver':/\bbronze\b/i.test(category)?'bronze':'';
+  add(details,'category '+color,category.toUpperCase());
+  add(details,'quantity',fields['Jumlah Tiket']?fields['Jumlah Tiket']+' TIKET':'Jumlah tidak terbaca');
+  add(details,'name',fields.Nama||'Nama tidak terbaca');
+  add(details,'show',fields.Show||'Show tidak terbaca');
+  add(details,'note',valid?'Silakan masuk / tukarkan tiket sesuai jumlah.':response);
+ }else{add(details,'note',response);}
+}
 let validOrigin=false;
 try{const u=new URL(parentOrigin);validOrigin=u.origin===parentOrigin && u.protocol==='https:' && (u.hostname==='script.google.com'||u.hostname.endsWith('.googleusercontent.com'));}catch(e){}
 function send(type,extra={}){openerWindow.postMessage({type,session,...extra},parentOrigin);}
@@ -25,19 +55,19 @@ window.addEventListener('message',event=>{
  if(event.source!==openerWindow||event.origin!==parentOrigin)return;
  const data=event.data;
  if(!data||data.session!==session)return;
- if(data.type==='GANESVARA_READY_ACK'){
+ if(data.type==='GANESVARA_READY_ACK'&&!connected){
   connected=true;clearInterval(timer);start.disabled=false;say('Terhubung. Klik Mulai scan dan izinkan kamera.');
  }
  if(data.type==='GANESVARA_RESULT'&&data.requestId===pending){
   pending=null;busy=false;start.disabled=false;start.textContent='Scan tiket berikutnya';
-  say(data.message||'Tidak ada respons. Periksa halaman Apps Script.');
+  renderResult(data,lastQr);lastQr='';
  }
 });
 async function scanned(text){
  if(busy)return;busy=true;start.disabled=true;
  try{await stop();}catch(e){say('Kamera gagal dihentikan. Muat ulang halaman sebelum melanjutkan.');return;}
  if(!openerWindow||openerWindow.closed){say('Halaman Apps Script sudah ditutup. Buka scanner lagi dari halaman tersebut.');return;}
- pending=crypto.randomUUID();say('Memvalidasi tiket di Google Sheet…');
+ lastQr=text;pending=crypto.randomUUID();say('Memvalidasi tiket di Google Sheet…');
  send('GANESVARA_SCAN',{requestId:pending,text});
  const request=pending;
  setTimeout(()=>{if(pending===request)say('Validasi masih menunggu. Periksa halaman Apps Script sebelum mencoba ulang.');},30000);
